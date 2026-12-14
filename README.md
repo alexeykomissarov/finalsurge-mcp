@@ -5,14 +5,14 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server for the [Final Surge](https://www.finalsurge.com)
 training calendar. An AI assistant can read your training plan, completed workouts, zones and training volume.
-You can enable write access to add workouts and edit their planned targets.
+You can enable write access to add or delete workouts and edit their planned targets.
 
 > **Unofficial.** Final Surge has no public API. This server talks to the same internal web API that the
 > Final Surge web app uses, so it may break when Final Surge changes it. Not affiliated with Final Surge.
 
 ## Features
 
-- **Read-only by default** — `FINALSURGE_ENABLE_WRITES=1` enables the two workout write tools.
+- **Read-only by default** — `FINALSURGE_ENABLE_WRITES=1` enables workout writes.
 - **Compact output** — raw API responses are reshaped into small, model-friendly JSON (plan next to actual,
   `h:mm:ss` durations, empty fields dropped), so a month of workouts fits easily in the context window.
 - **No stored password** — `finalsurge-mcp-login` exchanges your email and password for a session token once;
@@ -39,6 +39,7 @@ You can enable write access to add workouts and edit their planned targets.
 | `get_profile()` | Athlete profile: name, units, weight, location |
 | `create_workout(workout_date, activity_type, name, …)` | Add a workout with an optional description, planned distance and planned duration |
 | `update_workout(workout_key, changes)` | Edit the description, planned distance or planned duration of an existing single-activity workout |
+| `delete_workout(workout_key)` | Remove one workout from the calendar by its exact key |
 
 Dates are `YYYY-MM-DD`.
 
@@ -68,6 +69,10 @@ changes the planned duration. For a completed workout, use the same fields to ed
 After saving, the tools read back the workout and return its key and saved values. A `saved_unverified` result means
 Final Surge acknowledged the write, but the tool could not read it back. An `unknown` result means Final Surge may have
 applied the write. Check the calendar before repeating either request, especially when creating a workout.
+
+Use the exact `workout_key` from `list_workouts` to delete a workout. If the workout is completed, deletion also
+removes its recorded results from the calendar. The tool returns `deleted` when Final Surge confirms deletion
+and `unknown` when the request may have succeeded but the result could not be confirmed.
 
 ## Quick start (Docker)
 
@@ -111,13 +116,13 @@ uv run finalsurge-mcp          # Streamable HTTP on 0.0.0.0:8000/mcp
 | Variable | Default | Meaning |
 |---|---|---|
 | `FINALSURGE_TOKEN_FILE` | `/data/token.json` | Session token written by `finalsurge-mcp-login` |
-| `FINALSURGE_ENABLE_WRITES` | off | Set to `1` to expose `create_workout` and `update_workout` |
+| `FINALSURGE_ENABLE_WRITES` | off | Set to `1` to expose `create_workout`, `update_workout` and `delete_workout` |
 | `MCP_HOST` / `MCP_PORT` | `0.0.0.0` / `8000` | Listen address of the Streamable HTTP server |
 
 ## Security
 
 The server itself has **no authentication**. Anyone who can reach the port can read your training data
-and, with writing enabled, create and edit workouts.
+and, with writing enabled, create, edit and delete workouts.
 Keep it on `127.0.0.1` or a private network, or put it behind an authenticating reverse proxy
 (for example an OAuth 2.1 proxy such as [mcp-auth-proxy](https://github.com/sigbit/mcp-auth-proxy)) before
 exposing it to the internet. The token file grants access to your Final Surge account — keep it private.

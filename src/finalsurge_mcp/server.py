@@ -42,6 +42,7 @@ mcp = FastMCP(
         "Dates are YYYY-MM-DD; durations are h:mm:ss."
         + (
             " Use create_workout to add a planned workout and update_workout to edit its description or planned values. "
+            "Use delete_workout to remove a calendar workout by its exact workout_key. "
             "Check the calendar before creating workouts. If a write result is uncertain, inspect the calendar before retrying."
             if WRITES_ENABLED else " The server is in read-only mode."
         )
@@ -53,7 +54,7 @@ mcp = FastMCP(
 )
 
 client = FinalSurgeClient(Path(os.getenv("FINALSURGE_TOKEN_FILE", "/data/token.json")))
-update_lock = asyncio.Lock()
+workout_write_lock = asyncio.Lock()
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -344,7 +345,7 @@ async def update_workout(workout_key: str, changes: WorkoutChanges) -> str:
     workout_changes, activity_changes = workout_write.update_fields(changes)
     user_key = write_user_key()
     # Не даём двум правкам через этот процесс прочитать один снимок и затереть изменения друг друга.
-    async with update_lock:
+    async with workout_write_lock:
         current = await workout_details(workout_key, user_key)
         if not isinstance(current, dict) or current.get("key") != workout_key:
             raise ValueError("Тренировка не найдена в календаре пользователя")
@@ -354,12 +355,37 @@ async def update_workout(workout_key: str, changes: WorkoutChanges) -> str:
         return await save_and_read_workout(payload, user_key)
 
 
+async def delete_workout(workout_key: str) -> str:
+    """Delete one calendar workout by its exact workout_key from list_workouts.
+
+    Deleting a completed workout also removes its recorded results from the calendar. Call this only when
+    the user requested deletion of the identified workout. If the result is uncertain, inspect the calendar.
+    """
+    if not workout_key.strip():
+        raise ValueError("Укажите workout_key из list_workouts")
+    user_key = write_user_key()
+    async with workout_write_lock:
+        try:
+            await client.delete_workout(workout_key, user_key)
+        except AuthRequired as e:
+            raise login_required(e) from e
+        except WriteOutcomeUnknown as e:
+            return dump({"write_status": "unknown", "workout_key": workout_key,
+                         "message": f"{e}. Проверьте календарь перед повторным удалением."})
+        except FinalSurgeError as e:
+            raise RuntimeError(str(e)) from e
+    return dump({"write_status": "deleted", "workout_key": workout_key})
+
+
 if WRITES_ENABLED:
     mcp.add_tool(create_workout, annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True,
     ))
     mcp.add_tool(update_workout, annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True,
+    ))
+    mcp.add_tool(delete_workout, annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=True,
     ))
 
 

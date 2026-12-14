@@ -131,14 +131,19 @@ class FinalSurgeClient:
 
     async def post(self, endpoint: str, params: dict[str, Any], payload: dict[str, Any]) -> Any:
         """POST /api/<endpoint> с JSON-телом. Запрос записи не повторяется автоматически."""
-        return await self._request("POST", endpoint, params, payload)
+        return await self._request("POST", endpoint, params, payload, is_write=True)
+
+    async def delete_workout(self, workout_key: str, user_key: str) -> None:
+        """WorkoutDelete использует GET, но меняет календарь."""
+        params = {"scope": "USER", "scopekey": user_key, "workout_key": workout_key}
+        await self._request("GET", "WorkoutDelete", params, is_write=True)
 
     async def _request(
         self, method: str, endpoint: str, params: dict[str, Any] | None, payload: dict[str, Any] | None = None,
+        *, is_write: bool = False,
     ) -> Any:
         session = self.session
         q = {k: _param(v) for k, v in (params or {}).items() if v is not None}
-        is_write = method == "POST"
         try:
             r = await self._http.request(
                 method, f"/{endpoint}", params=q, json=payload, headers={"Authorization": f"Bearer {session.token}"},

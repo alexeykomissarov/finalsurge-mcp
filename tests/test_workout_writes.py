@@ -200,3 +200,54 @@ async def test_invalid_workout_changes_are_rejected_before_io(use_transport):
         WorkoutChanges(planned_distance={"value": 0, "unit": "km"})
     with pytest.raises(ValidationError):
         WorkoutChanges.model_validate({"duration": "0:30:00"})
+
+
+async def test_delete_uses_exact_workout_key_and_requires_api_success(use_transport):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        assert request.method == "GET" and request.url.path == "/api/WorkoutDelete"
+        assert dict(request.url.params) == {"scope": "USER", "scopekey": "U", "workout_key": "target"}
+        return api_response(None)
+
+    use_transport(handle)
+    if server.WRITES_ENABLED:
+        _, response = await server.mcp.call_tool("delete_workout", {"workout_key": "target"})
+        result = json.loads(response["result"])
+    else:
+        result = json.loads(await server.delete_workout("target"))
+    assert result == {"write_status": "deleted", "workout_key": "target"}
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("response", ["timeout", "missing_success"])
+async def test_uncertain_delete_reports_unknown_without_retrying(use_transport, response):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if response == "timeout":
+            raise httpx.ReadTimeout("no reply", request=request)
+        return httpx.Response(200, json={"data": None})
+
+    use_transport(handle)
+    result = json.loads(await server.delete_workout("target"))
+    assert (result["write_status"], result["workout_key"]) == ("unknown", "target")
+    assert len(requests) == 1
+
+
+async def test_rejected_delete_reports_api_error(use_transport):
+    def handle(request):
+        assert request.url.path == "/api/WorkoutDelete"
+        return httpx.Response(200, json={"success": False, "error_description": "Workout not found"})
+
+    use_transport(handle)
+    with pytest.raises(RuntimeError, match="Workout not found"):
+        await server.delete_workout("target")
+
+
+async def test_delete_rejects_empty_key_before_io(use_transport):
+    use_transport(lambda _: pytest.fail("Validation must run before API requests"))
+    with pytest.raises(ValueError, match="workout_key"):
+        await server.delete_workout(" ")

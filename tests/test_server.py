@@ -8,14 +8,19 @@ async def test_tool_annotations_and_write_registration():
     if server.WRITES_ENABLED:
         create = tools.pop("create_workout")
         update = tools.pop("update_workout")
+        delete = tools.pop("delete_workout")
         assert create.annotations.readOnlyHint is False
         assert create.annotations.destructiveHint is False
         assert create.annotations.idempotentHint is False
         assert update.annotations.readOnlyHint is False
         assert update.annotations.destructiveHint is True
         assert update.inputSchema["required"] == ["workout_key", "changes"]
+        assert delete.annotations.readOnlyHint is False
+        assert delete.annotations.destructiveHint is True
+        assert delete.annotations.idempotentHint is True
+        assert delete.inputSchema["required"] == ["workout_key"]
     else:
-        assert {"create_workout", "update_workout"}.isdisjoint(tools)
+        assert {"create_workout", "update_workout", "delete_workout"}.isdisjoint(tools)
     assert len(tools) >= 10
     for t in tools.values():
         assert t.annotations.readOnlyHint is True, t.name
