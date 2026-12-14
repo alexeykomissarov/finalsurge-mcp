@@ -28,6 +28,10 @@ class AuthRequired(FinalSurgeError):
     """Нет токена или он истёк — нужен повторный вход."""
 
 
+class WriteOutcomeUnknown(FinalSurgeError):
+    """Сервер мог применить запись, но подтвердить результат не удалось."""
+
+
 @dataclass
 class Session:
     token: str
@@ -123,21 +127,49 @@ class FinalSurgeClient:
 
     async def get(self, endpoint: str, params: dict[str, Any] | None = None) -> Any:
         """GET /api/<endpoint>, возвращает поле data."""
+        return await self._request("GET", endpoint, params)
+
+    async def post(self, endpoint: str, params: dict[str, Any], payload: dict[str, Any]) -> Any:
+        """POST /api/<endpoint> с JSON-телом. Запрос записи не повторяется автоматически."""
+        return await self._request("POST", endpoint, params, payload)
+
+    async def _request(
+        self, method: str, endpoint: str, params: dict[str, Any] | None, payload: dict[str, Any] | None = None,
+    ) -> Any:
         session = self.session
         q = {k: _param(v) for k, v in (params or {}).items() if v is not None}
+        is_write = method == "POST"
         try:
-            r = await self._http.get(f"/{endpoint}", params=q, headers={"Authorization": f"Bearer {session.token}"})
+            r = await self._http.request(
+                method, f"/{endpoint}", params=q, json=payload, headers={"Authorization": f"Bearer {session.token}"},
+            )
             body = _json(r)
         except AuthRequired:
             self._session = None  # при следующем вызове перечитаем файл
             raise
-        if body.get("success") is False:
+        except httpx.HTTPStatusError as e:
+            if not is_write:
+                raise
+            status = e.response.status_code
+            if 400 <= status < 500 and status != 408:
+                raise FinalSurgeError(f"{endpoint}: HTTP {status}") from e
+            raise WriteOutcomeUnknown(f"{endpoint}: HTTP {status}") from e
+        except (httpx.RequestError, FinalSurgeError) as e:
+            if not is_write:
+                raise
+            raise WriteOutcomeUnknown(f"{endpoint}: не получен корректный ответ") from e
+        if body.get("success") is False or (is_write and body.get("error_number") not in (None, 0, "0", "")):
             msg = (body.get("error_description") or body.get("message")
                    or "Final Surge отклонил запрос (неверный ключ/параметры или нет доступа)")
             if any(w in str(msg).lower() for w in ("token", "auth", "login", "expired")):
                 self._session = None
                 raise AuthRequired(str(msg))
             raise FinalSurgeError(f"{endpoint}: {msg}")
+        if is_write:
+            if body.get("success") is not True:
+                raise WriteOutcomeUnknown(f"{endpoint}: ответ без подтверждения записи")
+            # В некоторых ответах API результат находится рядом с полями статуса.
+            return body.get("data", body)
         return body.get("data")
 
     async def aclose(self) -> None:

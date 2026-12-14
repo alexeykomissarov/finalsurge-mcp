@@ -1,4 +1,4 @@
-# Final Surge MCP — read-only MCP server for Final Surge. Dependencies are pinned by uv.lock.
+# Final Surge MCP. Dependencies are pinned by uv.lock.
 FROM python:3.12-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
 WORKDIR /src

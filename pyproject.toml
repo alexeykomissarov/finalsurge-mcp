@@ -1,11 +1,12 @@
 [project]
 name = "finalsurge-mcp"
 version = "0.1.0"
-description = "Read-only MCP server for Final Surge (unofficial web API)"
+description = "MCP server for the Final Surge training calendar (unofficial web API)"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.30,<2",
     "httpx>=0.28,<1",
+    "pydantic>=2.11,<3",
 ]
 
 [project.urls]

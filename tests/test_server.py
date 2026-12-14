@@ -3,10 +3,21 @@ import pytest
 from finalsurge_mcp import server
 
 
-async def test_all_tools_read_only():
-    tools = await server.mcp.list_tools()
+async def test_tool_annotations_and_write_registration():
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    if server.WRITES_ENABLED:
+        create = tools.pop("create_workout")
+        update = tools.pop("update_workout")
+        assert create.annotations.readOnlyHint is False
+        assert create.annotations.destructiveHint is False
+        assert create.annotations.idempotentHint is False
+        assert update.annotations.readOnlyHint is False
+        assert update.annotations.destructiveHint is True
+        assert update.inputSchema["required"] == ["workout_key", "changes"]
+    else:
+        assert {"create_workout", "update_workout"}.isdisjoint(tools)
     assert len(tools) >= 10
-    for t in tools:
+    for t in tools.values():
         assert t.annotations.readOnlyHint is True, t.name
         assert t.annotations.destructiveHint is False, t.name
 

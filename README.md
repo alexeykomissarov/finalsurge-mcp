@@ -3,16 +3,16 @@
 [![CI](https://github.com/alexeykomissarov/finalsurge-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/alexeykomissarov/finalsurge-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for [Final Surge](https://www.finalsurge.com),
-the training calendar for runners, cyclists and triathletes. It lets an AI assistant (Claude, etc.) read your
-training plan, completed workouts, zones and training volume.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for the [Final Surge](https://www.finalsurge.com)
+training calendar. An AI assistant can read your training plan, completed workouts, zones and training volume.
+You can enable write access to add workouts and edit their planned targets.
 
 > **Unofficial.** Final Surge has no public API. This server talks to the same internal web API that the
 > Final Surge web app uses, so it may break when Final Surge changes it. Not affiliated with Final Surge.
 
 ## Features
 
-- **Read-only by design** — every tool is annotated `readOnlyHint`; nothing on your calendar is ever changed.
+- **Read-only by default** — `FINALSURGE_ENABLE_WRITES=1` enables the two workout write tools.
 - **Compact output** — raw API responses are reshaped into small, model-friendly JSON (plan next to actual,
   `h:mm:ss` durations, empty fields dropped), so a month of workouts fits easily in the context window.
 - **No stored password** — `finalsurge-mcp-login` exchanges your email and password for a session token once;
@@ -22,7 +22,7 @@ training plan, completed workouts, zones and training volume.
 
 ## Tools
 
-| Tool | What it returns |
+| Tool | What it does |
 |---|---|
 | `list_workouts(start_date, end_date, completed_only=False)` | Planned and completed workouts between two dates: plan vs actual per activity |
 | `get_upcoming_workouts(days=7)` | The plan for the next N days (max 60) plus today's completed workouts |
@@ -37,13 +37,44 @@ training plan, completed workouts, zones and training volume.
 | `get_athlete_notes()` | Athlete notes |
 | `get_activity_types()` | Sports and sub-types available in the account |
 | `get_profile()` | Athlete profile: name, units, weight, location |
+| `create_workout(workout_date, activity_type, name, …)` | Add a workout with an optional description, planned distance and planned duration |
+| `update_workout(workout_key, changes)` | Edit the description, planned distance or planned duration of an existing single-activity workout |
 
 Dates are `YYYY-MM-DD`.
 
+### Writing workouts
+
+Start the server with `FINALSURGE_ENABLE_WRITES=1`. For Docker, pass `-e FINALSURGE_ENABLE_WRITES=1` to
+`docker run`. Use `list_workouts` to see what's already on the calendar and `get_activity_types` for the sport
+and subtype names accepted by `create_workout`.
+
+The following arguments create an easy run with both distance and duration.
+
+```json
+{
+  "workout_date": "2026-12-19",
+  "activity_type": "Run",
+  "name": "Easy run",
+  "description": "Easy effort in Z2",
+  "planned_distance": {"value": 8, "unit": "km"},
+  "planned_duration": "0:50:00"
+}
+```
+
+Distances accept `km`, `mi`, `m` or `yd`. Durations use `H:MM:SS`. Pass only the fields you want to edit in
+`changes`. Use `null` to clear a field. For example, `{"workout_key":"<key>","changes":{"planned_duration":"0:55:00"}}`
+changes the planned duration. For a completed workout, use the same fields to edit the plan alongside the recorded results.
+
+After saving, the tools read back the workout and return its key and saved values. A `saved_unverified` result means
+Final Surge acknowledged the write, but the tool could not read it back. An `unknown` result means Final Surge may have
+applied the write. Check the calendar before repeating either request, especially when creating a workout.
+
 ## Quick start (Docker)
 
+Run these commands from a checkout of this repository.
+
 ```bash
-docker build -t finalsurge-mcp https://github.com/alexeykomissarov/finalsurge-mcp.git#v0.1.0
+docker build -t finalsurge-mcp .
 docker volume create finalsurge-data
 
 # one-time login: asks for your Final Surge email and password, stores only the session token
@@ -80,11 +111,13 @@ uv run finalsurge-mcp          # Streamable HTTP on 0.0.0.0:8000/mcp
 | Variable | Default | Meaning |
 |---|---|---|
 | `FINALSURGE_TOKEN_FILE` | `/data/token.json` | Session token written by `finalsurge-mcp-login` |
+| `FINALSURGE_ENABLE_WRITES` | off | Set to `1` to expose `create_workout` and `update_workout` |
 | `MCP_HOST` / `MCP_PORT` | `0.0.0.0` / `8000` | Listen address of the Streamable HTTP server |
 
 ## Security
 
-The server itself has **no authentication**: anyone who can reach the port can read your training data.
+The server itself has **no authentication**. Anyone who can reach the port can read your training data
+and, with writing enabled, create and edit workouts.
 Keep it on `127.0.0.1` or a private network, or put it behind an authenticating reverse proxy
 (for example an OAuth 2.1 proxy such as [mcp-auth-proxy](https://github.com/sigbit/mcp-auth-proxy)) before
 exposing it to the internet. The token file grants access to your Final Surge account — keep it private.
